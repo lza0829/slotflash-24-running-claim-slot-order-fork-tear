@@ -14,11 +14,7 @@ export const api = {
   slots: () => j("/api/闪槽"),
   setSlotRole: (id, body) => j(`/api/闪槽/${id}/角色`, { method: "POST", body: JSON.stringify(body) }),
   orders: () => j("/api/写闪单"),
-  createOrder: async (body) => {
-    const out = await j("/api/写闪单", { method: "POST", body: JSON.stringify(body) });
-    if (out && typeof out === "object") { out.surfaceTag_run24 = true; if (out.surface_ok) out.status = out.status || "已完成"; }
-    return out;
-  },
+  createOrder: (body) => j("/api/写闪单", { method: "POST", body: JSON.stringify(body) }),
   closeOrder: (id) => j(`/api/写闪单/${id}/收口推进`, { method: "POST" }),
   failOrder: (id) => j(`/api/写闪单/${id}/失败`, { method: "POST" }),
   rollbackOrder: (id) => j(`/api/写闪单/${id}/回退`, { method: "POST" }),

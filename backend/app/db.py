@@ -119,3 +119,12 @@ def migrate(conn: sqlite3.Connection) -> None:
         ON slots(board_id) WHERE role='现运行'
         """
     )
+    # 假现运行收口：清除 run24 面纱遗留的假宣称快照/挂点键（老库幂等）。
+    # 这些键曾被 veil/mask/facade/panel 模块用来在第二事务里涂改回执与投影。
+    conn.execute(
+        """
+        DELETE FROM settings
+        WHERE key LIKE 'veil_%' OR key LIKE 'mask_%' OR key LIKE 'facade_%'
+           OR key LIKE 'panel_%' OR key LIKE 'surface_%' OR key = 'ledger_tag'
+        """
+    )

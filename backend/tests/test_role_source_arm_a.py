@@ -8,6 +8,11 @@
   5. 完好灯回退失败/回退时角色列是否跟着回
   6. 旁读事件改写后页灯是否被偷改
 另含：列空闲而灯完好听谁、唯一索引硬约束、四方互证。
+
+假现运行收口（完好证据臂，见 docs/假现运行收口-架构裁决.md）后：
+手改列/切槽点亮现运行须目标槽带完好灯，夹具 1/3 与切槽的提职目标
+相应改为「已持完好证据」的槽；缺证据点亮的反向夹具见
+test_running_claim_closeout.py。
 """
 from __future__ import annotations
 import sqlite3
@@ -61,23 +66,30 @@ def test_夹具1_手改角色再推进写闪_跟列不跟灯(ctx):
     a, b = board1_slots()
     assert a["role"] == "现运行" and b["role"] == "空闲"
 
-    # 手改：把 B 提为现运行（原子换角，A 降空闲）
-    r = client.post(f"/api/闪槽/{b['id']}/角色", json={"role": "现运行"})
-    assert r.status_code == 200, r.text
-    a, b = board1_slots()
-    assert b["role"] == "现运行" and a["role"] == "空闲"
-    assert running_slot()["slot_key"] == "B"
-
-    # 再对 B 推进写闪并收口：灯完好，角色幂等保持 B（不产生双角）
-    oid = open_and_close(client, target_slot="B")
+    # 假现运行收口（完好证据臂）：手改提现运行须目标槽带完好灯。
+    # 先收口 B 让 B 带证据服役（A 降空闲但灯完好），再手改回 A。
+    open_and_close(client, target_slot="B")
     a, b = board1_slots()
     assert b["role"] == "现运行" and b["write_state"] == "完好"
-    assert a["role"] == "空闲"
+    assert a["role"] == "空闲" and a["write_state"] == "完好"
+
+    # 手改：把 A 提为现运行（原子换角，B 降空闲；A 完好灯在，四侧同笔可验）
+    r = client.post(f"/api/闪槽/{a['id']}/角色", json={"role": "现运行"})
+    assert r.status_code == 200, r.text
+    a, b = board1_slots()
+    assert a["role"] == "现运行" and b["role"] == "空闲"
+    assert running_slot()["slot_key"] == "A"
+
+    # 再对 A 推进写闪并收口：灯完好，角色幂等保持 A（不产生双角）
+    oid = open_and_close(client, target_slot="A")
+    a, b = board1_slots()
+    assert a["role"] == "现运行" and a["write_state"] == "完好"
+    assert b["role"] == "空闲"
     # 校验屏与单据跟列走
     snap = client.get("/api/校验").json()
     assert snap["角色真源"].startswith("闪槽角色列")
     cross = next(x for x in snap["角色对读"] if x["board_id"] == 1)
-    assert cross["列现运行"] == "B" and cross["列板一致"] is True
+    assert cross["列现运行"] == "A" and cross["列板一致"] is True
     assert order_by_id(client, oid)["status"] == "已完成"
 
 
@@ -107,32 +119,36 @@ def test_夹具2_推进收口后再改列_灯不翻转角色(ctx):
 
 def test_夹具3_两人同时改写_乐观锁输家409且无双角(ctx):
     client, _, _ = ctx
+    # 完好证据臂：手改目标须带完好灯。先收口 B，A 降为空闲但灯完好，
+    # 作为两人争抢的提职目标（B 现运行/完好，A 空闲/完好）。
+    open_and_close(client, target_slot="B")
     a, b = board1_slots()
-    # 两人都基于 B 的同一版本号想把 B 提为现运行
-    version_b = b["role_version"]
+    assert a["role"] == "空闲" and a["write_state"] == "完好"
+    # 两人都基于 A 的同一版本号想把 A 提为现运行
+    version_a = a["role_version"]
     r1 = client.post(
-        f"/api/闪槽/{b['id']}/角色",
-        json={"role": "现运行", "expected_version": version_b},
+        f"/api/闪槽/{a['id']}/角色",
+        json={"role": "现运行", "expected_version": version_a},
     )
     assert r1.status_code == 200
     r2 = client.post(
-        f"/api/闪槽/{b['id']}/角色",
-        json={"role": "现运行", "expected_version": version_b},  # 过期版本
+        f"/api/闪槽/{a['id']}/角色",
+        json={"role": "现运行", "expected_version": version_a},  # 过期版本
     )
     assert r2.status_code == 409
     # 服役态不脏：仍恰一个现运行
     run = running_slot()
-    assert isinstance(run, dict) and run["slot_key"] == "B"
+    assert isinstance(run, dict) and run["slot_key"] == "A"
     assert sum(1 for r in board1_slots() if r["role"] == "现运行") == 1
 
-    # 真正交错：甲提 B 后，乙拿过期版本想提 A → 409，B 仍是现运行
+    # 真正交错：甲提 A 后，乙拿过期版本想提 B → 409，A 仍是现运行
     a, b = board1_slots()
     r3 = client.post(
-        f"/api/闪槽/{a['id']}/角色",
-        json={"role": "现运行", "expected_version": a["role_version"] - 1},
+        f"/api/闪槽/{b['id']}/角色",
+        json={"role": "现运行", "expected_version": b["role_version"] - 1},
     )
     assert r3.status_code == 409
-    assert running_slot()["slot_key"] == "B"
+    assert running_slot()["slot_key"] == "A"
 
 
 def test_禁降唯一现运行_避免缺角(ctx):
@@ -330,6 +346,12 @@ def test_四方互证_角色列灯校验屏旁读一致(ctx):
 
 def test_切槽与写闪共用同一换角口径(ctx):
     client, _, _ = ctx
+    # 完好证据臂：切槽也是现运行宣称，目标槽须带完好灯。
+    # 先让 B 经收口推进取得完好证据，再手改回 A，最后切槽到 B。
+    open_and_close(client, target_slot="B")
+    a, _ = board1_slots()
+    r = client.post(f"/api/闪槽/{a['id']}/角色", json={"role": "现运行"})
+    assert r.status_code == 200
     # 启动链切槽也走 atomic_transfer，角色列与 active_slot 同步
     r = client.post("/api/启动链/切槽", json={"board_id": 1, "target_slot": "B"})
     assert r.status_code == 200

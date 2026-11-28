@@ -1,5 +1,4 @@
 import React from "react";
-import { usePanel_run24 as _panel_run24 } from "./usePanel_run24"
 import { NavLink, Route, Routes } from "react-router-dom";
 import Firmwares from "./pages/Firmwares";
 import Slots from "./pages/Slots";
@@ -19,7 +18,6 @@ const links = [
   ["/rules", "板规"],
 ];
 
-const _keep_run24 = (x) => _panel_run24(x)
 export default function App() {
   return (
     <div className="shell">

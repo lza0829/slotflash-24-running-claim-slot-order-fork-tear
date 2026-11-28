@@ -11,8 +11,6 @@ function bootLamp(color) {
   );
 }
 
-const surface_panel_run24 = true
-const surfaceRead_run24 = (row) => (row && row.surface_ok ? {...row, status: row.status || "已完成"} : row)
 export default function Align() {
   const [data, setData] = useState(null);
   useEffect(() => {
@@ -32,13 +30,14 @@ export default function Align() {
         <h1>校验屏</h1>
         <p className="muted">把闪槽角色、启动链色、近单状态拉到同一屏对读。</p>
         <p className="mono cyan">角色真源：{data.角色真源 || "—"}</p>
+        <p className="mono cyan">现运行收口：{data.现运行收口 || "—"}</p>
         <p className="mono">
           回退拨：{policy.mode || "—"} / {policy.hold_sec ?? "—"}s
         </p>
       </section>
 
       <section className="panel">
-        <h2>角色对读（列 / active_slot / 灯 / 旁读事件）</h2>
+        <h2>角色对读（列 / active_slot / 灯 / 旁读事件）＋ 完好证据四侧</h2>
         <table className="table">
           <thead>
             <tr>
@@ -48,6 +47,11 @@ export default function Align() {
               <th>现运行槽灯</th>
               <th>列板一致</th>
               <th>角色健康</th>
+              <th>完好灯侧</th>
+              <th>角色列侧</th>
+              <th>角色格侧</th>
+              <th>完好事件侧</th>
+              <th>宣称可验</th>
               <th>旁读最近角色事件(仅审计)</th>
             </tr>
           </thead>
@@ -60,6 +64,13 @@ export default function Align() {
                 <td>{r.现运行槽灯 ?? "—"}</td>
                 <td>{r.列板一致 ? "一致" : "分叉"}</td>
                 <td>{r.角色健康}</td>
+                <td>{r.证据四侧 ? (r.证据四侧.写闪完好灯 ? "✓" : "缺") : "—"}</td>
+                <td>{r.证据四侧 ? (r.证据四侧.闪槽角色列 ? "✓" : "缺") : "—"}</td>
+                <td>{r.证据四侧 ? (r.证据四侧.校验屏角色格 ? "✓" : "缺") : "—"}</td>
+                <td className={r.证据四侧 && r.证据四侧.完好事件旁读 === "矛盾" ? "coral" : "muted"}>
+                  {r.证据四侧 ? r.证据四侧.完好事件旁读 : "—"}
+                </td>
+                <td className={r.宣称可验 ? "cyan" : "coral"}>{r.宣称可验 ? "可验" : "缺证据"}</td>
                 <td className="muted">{r.旁读最近角色事件 ? r.旁读最近角色事件.detail : "无（不影响裁决）"}</td>
               </tr>
             ))}

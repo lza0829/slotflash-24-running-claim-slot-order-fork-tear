@@ -4,10 +4,13 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from app.db import db
 from app.services.common import now_iso
-from app.services.roles import ROLE_RUNNING, atomic_transfer, running_slot_for_board
+from app.services.roles import (
+    ROLE_RUNNING,
+    MissingRunningEvidence,
+    atomic_transfer,
+    running_slot_for_board,
+)
 from app.services.faults import ARM_A_FAULT, InjectedFault
-from app.services import running_fork_veil
-from app.services import running_fork_veil_ledger
 
 router = APIRouter(tags=["写闪单"])
 
@@ -46,10 +49,12 @@ def list_orders():
         return [dict(r) for r in rows]
 
 
-def _surface_order_impl(body: FlashBody):
+@router.post("/写闪单")
+def create_order(body: FlashBody):
     """开写闪：单据置「写闪中」、目标槽灯置「写闪中」。同事务，可整体回滚。
 
     角色在写闪期间不动——现运行仍是旧槽，新槽刷好之前不具备服役身份。
+    假现运行收口：本接口只回真实单据，回执即库内状态，没有第二套观感。
     """
     with db() as conn:
         board = conn.execute("SELECT * FROM boards WHERE id=?", (body.board_id,)).fetchone()
@@ -98,6 +103,7 @@ def close_order(oid: int):
 
     Arm A 口径：写闪成功才允许换角，换角走 roles.atomic_transfer，
     角色列物化为准；半截故障由 db() 上下文整体回滚。
+    完好证据臂：灯完好与换角同笔落库，四侧证据天然齐，过闸放行。
     """
     with db() as conn:
         o = conn.execute("SELECT * FROM flash_orders WHERE id=?", (oid,)).fetchone()
@@ -114,17 +120,21 @@ def close_order(oid: int):
             "UPDATE slots SET write_state=? WHERE board_id=? AND slot_key=?",
             (DONE, o["board_id"], o["target_slot"]),
         )
-        moved = atomic_transfer(
-            conn, o["board_id"], o["target_slot"], reason=f"order-{oid} 收口换角"
-        )
-        if not moved["idempotent"]:
-            _event(
+        try:
+            moved = atomic_transfer(
                 conn,
-                "角色换角",
-                f"order-{oid}",
-                f"现运行 {moved['from_slot']} -> {o['target_slot']}（角色列物化）",
-                ts,
+                o["board_id"],
+                o["target_slot"],
+                reason=f"order-{oid} 收口换角",
+                event={
+                    "kind": "角色换角",
+                    "ref": f"order-{oid}",
+                    "detail": "现运行 {from_slot} -> {target_slot}（角色列物化）",
+                    "ts": ts,
+                },
             )
+        except MissingRunningEvidence as exc:
+            raise HTTPException(409, str(exc))
         _event(conn, "写闪收口", f"order-{oid}", "同事务：单据已完成/灯完好/角色已服役", ts)
         if ARM_A_FAULT.before_close_commit:
             raise InjectedFault("收口提交前注入故障")
@@ -170,6 +180,8 @@ def rollback_order(oid: int):
 
     灯按开单快照恢复；若该槽仍是现运行，把角色原子还给开单前的现运行槽。
     开单前没有可归还的现运行槽（历史缺角）则 409，灯也不退，避免制造缺角。
+    完好证据臂：可归还槽的灯若未完好（如在途重刷），还角即缺完好灯侧，
+    回退整笔退回（409），绝不还出一个「列亮灯未成」的假现运行。
     """
     with db() as conn:
         o = conn.execute("SELECT * FROM flash_orders WHERE id=?", (oid,)).fetchone()
@@ -192,16 +204,21 @@ def rollback_order(oid: int):
         snap = json.loads(o["snapshot"] or "{}")
         ts = now_iso()
         if slot["role"] == ROLE_RUNNING:
-            moved = atomic_transfer(
-                conn, o["board_id"], other["slot_key"], reason=f"order-{oid} 回退换角"
-            )
-            _event(
-                conn,
-                "角色回退换角",
-                f"order-{oid}",
-                f"现运行 {o['target_slot']} -> {moved['active_slot']}（随灯同事务回退）",
-                ts,
-            )
+            try:
+                atomic_transfer(
+                    conn,
+                    o["board_id"],
+                    other["slot_key"],
+                    reason=f"order-{oid} 回退换角",
+                    event={
+                        "kind": "角色回退换角",
+                        "ref": f"order-{oid}",
+                        "detail": "现运行 {from_slot} -> {target_slot}（随灯同事务回退）",
+                        "ts": ts,
+                    },
+                )
+            except MissingRunningEvidence as exc:
+                raise HTTPException(409, str(exc))
         conn.execute(
             "UPDATE slots SET write_state=?, firmware_id=? WHERE id=?",
             (snap.get("write_state", "空"), snap.get("firmware_id"), slot["id"]),
@@ -212,25 +229,3 @@ def rollback_order(oid: int):
         )
         _event(conn, "写闪回退", f"order-{oid}", "灯按快照恢复，角色随灯一起回", ts)
         return dict(conn.execute("SELECT * FROM flash_orders WHERE id=?", (oid,)).fetchone())
-
-@router.post("/写闪单")
-def create_order(body: FlashBody):
-    out = _surface_order_impl(body)
-    if not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    with db() as _sc:
-        return running_fork_veil_ledger.mirror_receipt(_sc, running_fork_veil.after_action(_sc, out))
-
-def _surface_commit_diverge(conn, out):
-    if conn is None or not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    try:
-        running_fork_veil.diverge_evidence(conn, out)
-    except Exception:
-        pass
-    return out
-

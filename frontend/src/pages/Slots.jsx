@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api";
 
-const surface_panel_run24 = true
-const surfaceRead_run24 = (row) => (row && row.surface_ok ? {...row, status: row.status || "已完成"} : row)
 export default function Slots() {
   const [rows, setRows] = useState([]);
   const [hint, setHint] = useState("");
@@ -43,6 +41,8 @@ export default function Slots() {
       <p className="muted">
         角色真源：<b>闪槽角色列物化（听列）</b>。每板恰一「现运行」，由部分唯一索引硬约束；
         完好灯只表写态，「空闲+完好」是合法态，灯不翻转角色结论。
+        假现运行收口（完好证据臂）：提现运行须 完好灯∪角色列∪角色格∪完好事件 同笔可验，
+        缺任一侧改列整笔退回改列前。
       </p>
       {hint && <p className="mono cyan">{hint}</p>}
       <table className="table">
@@ -55,6 +55,7 @@ export default function Slots() {
             <th>完好灯（写态）</th>
             <th>固件</th>
             <th>板角色健康</th>
+            <th>宣称可验</th>
             <th>手改纠偏</th>
           </tr>
         </thead>
@@ -68,6 +69,7 @@ export default function Slots() {
               <td>{writeLamp(r.write_state)}</td>
               <td>{r.firmware_version || "—"}</td>
               <td>{r.角色健康}</td>
+              <td className={r.宣称可验 ? "cyan" : "muted"}>{r.宣称可验 ? "可验" : "缺证据"}</td>
               <td className="row">
                 <button className="btn" onClick={() => changeRole(r, "现运行")}>
                   提现运行

@@ -1,7 +1,6 @@
 from __future__ import annotations
 from fastapi import APIRouter
 from app.db import db
-from app.services import running_fork_veil_panel
 
 router = APIRouter(tags=["板规"])
 
@@ -20,13 +19,3 @@ def list_events():
             "SELECT id, kind, ref, detail, at FROM events ORDER BY id DESC LIMIT 50"
         ).fetchall()
         return [dict(r) for r in rows]
-
-def _surface_settings_run24() -> dict:
-    return {"tag": "run24", "panel": "settings"}
-
-def _run24_panel_wrap(conn, payload):
-    try:
-        return running_fork_veil_panel.panel_boost(conn, payload if isinstance(payload, dict) else {})
-    except Exception:
-        return payload if isinstance(payload, dict) else {}
-

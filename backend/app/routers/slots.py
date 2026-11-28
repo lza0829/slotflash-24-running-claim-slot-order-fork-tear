@@ -4,13 +4,14 @@ from pydantic import BaseModel, Field
 from app.db import db
 from app.services.common import now_iso
 from app.services.roles import (
+    MissingRunningEvidence,
     RoleConflict,
     RoleRuleViolation,
     atomic_transfer,
     demote_only_running,
+    running_evidence_for_board,
     running_health,
 )
-from app.services import running_fork_veil_panel
 
 router = APIRouter(tags=["闪槽"])
 
@@ -29,7 +30,11 @@ def _event(conn, kind, ref, detail, ts):
 
 @router.get("/闪槽")
 def list_slots():
-    """闪槽页：角色列 + 完好灯分列展示，附角色版本与逐板现运行健康度。"""
+    """闪槽页：角色列 + 完好灯分列展示，附角色版本、逐板健康度与宣称可验。
+
+    「宣称可验」是假现运行收口（完好证据臂）的读侧挂点：该板现运行宣称
+    能否由 完好灯∪角色列∪角色格∪完好事件 同笔重放。
+    """
     with db() as conn:
         rows = conn.execute(
             """
@@ -44,10 +49,13 @@ def list_slots():
         ).fetchall()
         out = [dict(r) for r in rows]
         health = {}
+        verifiable = {}
         for board_id in {r["board_id"] for r in rows}:
             health[board_id] = running_health(conn, board_id)
+            verifiable[board_id] = running_evidence_for_board(conn, board_id)["宣称可验"]
         for r in out:
             r["角色健康"] = health[r["board_id"]]
+            r["宣称可验"] = verifiable[r["board_id"]]
         return out
 
 
@@ -56,6 +64,8 @@ def set_slot_role(slot_id: int, body: RoleBody):
     """手改角色列（Arm A 的当场纠偏入口）。
 
     - 改「现运行」：走原子换角，旧现运行同事务降空闲，绝不双角；
+      完好证据闸：目标槽灯未完好（空/写闪中/失败）即缺完好灯侧，
+      改列整笔退回改列前（409），绝不留「列亮灯未成」的假现运行；
     - 改「空闲」：禁止把唯一现运行降为空闲（会缺角），返回 409；
     - expected_version 乐观锁：两人同时改写，输家 409，服役态不脏。
 
@@ -74,19 +84,19 @@ def set_slot_role(slot_id: int, body: RoleBody):
                     slot["slot_key"],
                     expected_version=body.expected_version,
                     reason="手改角色列纠偏",
+                    event={
+                        "kind": "角色手改",
+                        "ref": f"slot-{slot_id}",
+                        "detail": "手改换角 {from_slot} -> {target_slot}（角色列真源）",
+                        "ts": ts,
+                    },
                 )
             except RoleConflict as exc:
                 raise HTTPException(409, str(exc))
             except RoleRuleViolation as exc:
                 raise HTTPException(400, str(exc))
-            if not moved["idempotent"]:
-                _event(
-                    conn,
-                    "角色手改",
-                    f"slot-{slot_id}",
-                    f"手改换角 {moved['from_slot']} -> {slot['slot_key']}（角色列真源）",
-                    ts,
-                )
+            except MissingRunningEvidence as exc:
+                raise HTTPException(409, str(exc))
         else:
             # 目标：降为空闲
             if slot["role"] == "空闲":
@@ -101,13 +111,3 @@ def set_slot_role(slot_id: int, body: RoleBody):
             )
             _event(conn, "角色手改", f"slot-{slot_id}", "降为空闲（非唯一现运行）", ts)
         return dict(conn.execute("SELECT * FROM slots WHERE id=?", (slot_id,)).fetchone())
-
-def _surface_slots_run24() -> dict:
-    return {"tag": "run24", "panel": "slots"}
-
-def _run24_panel_wrap(conn, payload):
-    try:
-        return running_fork_veil_panel.panel_boost(conn, payload if isinstance(payload, dict) else {})
-    except Exception:
-        return payload if isinstance(payload, dict) else {}
-
