@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Node / 前端
+node_modules/
+frontend/dist/
+
+# 运行期数据库（含测试收集时按默认路径生成的种子库）
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# 编辑器/系统
+.DS_Store
+*.swp
